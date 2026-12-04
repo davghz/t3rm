@@ -424,6 +424,43 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(app.textViews["Terminal transcript"].exists)
     }
 
+    func testLivePromptAndPTYResizeWithKeyboard() throws {
+        terminal.tap()
+        let keyboard = app.keyboards.firstMatch
+        let shelf = app.scrollViews["t3rm.keyShelf"]
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+
+        // Keep an identifiable prompt at the bottom. Echo the PTY's size on
+        // changes so the test can read it while the keyboard is hidden.
+        command(#"for i in {1..160}; do echo row-$i; done; last=; for i in {1..120}; do now=$(stty size </dev/tty); if [[ $now != $last ]]; then printf '\r\033[Klive-rows %s> ' "$now"; last=$now; fi; sleep 0.25; done"#)
+        func promptRows() -> Int? {
+            guard let line = (terminal.value as? String)?.split(separator: "\n").last,
+                  line.hasPrefix("live-rows "), line.hasSuffix(">") else { return nil }
+            return line.split(separator: " ").dropFirst().first.flatMap { Int($0) }
+        }
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in promptRows() != nil }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        let compactRows = try XCTUnwrap(promptRows())
+
+        let start = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96))
+        let end = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        start.press(forDuration: 0.08, thenDragTo: end)
+        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            !keyboard.exists && (promptRows() ?? 0) > compactRows
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 8), .completed,
+                       "Expected PTY rows to grow from \(compactRows). \(app.debugDescription)")
+        let expandedRows = try XCTUnwrap(promptRows())
+
+        terminal.tap()
+        let reopened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            keyboard.exists && shelf.exists && promptRows() == compactRows
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 5), .completed)
+        XCTAssertLessThanOrEqual(terminal.frame.maxY, shelf.frame.minY + 1)
+        print("PTY rows with keyboard shown, hidden, reopened: \(compactRows), \(expandedRows), \(compactRows)")
+    }
+
     func testSingleTapReopensKeyboardAfterScrollingHistory() throws {
         terminal.tap()
         let keyboard = app.keyboards.firstMatch
