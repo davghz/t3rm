@@ -45,7 +45,7 @@ Run `prompt` mode with a stock zsh account. It checks the hostname in the fresh 
 For rootless startup and keyboard checks, use the side-by-side review package on iOS 15:
 
 - In the first session, compare `pwd -L`, `echo "$HOME"`, and the home field for the current UID in `/var/jb/etc/passwd`. They should agree. Where the shell reports its working directory to t3rm, change directories and split the pane; the split should inherit that directory and retain the same home.
-- With Bash installed and the locale set to System, enter `bash`, run `printf '%s\n' 'café'` and `locale charmap`, then `exit`. Verify the character echoes correctly, the charmap is UTF-8, and control returns to the original shell.
+- With Bash installed and the locale set to System, enter `bash` and run `s=café; printf '%s %d\n' "$s" "${#s}"`. Verify Bash prints `café 4`, counting the accented character once. Run `exit` and verify the original shell returns.
 - Start with the prompt on the last row. Hide and reopen the keyboard at the live prompt, then repeat from scrollback. In each case, check that the prompt appears above the accessory shelf before typing. Check in a split as well. Compare `stty size` with the keyboard shown and hidden, using a hardware keyboard or a delayed command to sample the hidden state.
 
 For the four-tab measurement, copy `interaction.py` beside `replay.py`, then run these two host commands concurrently using the same new tag.
