@@ -31,23 +31,25 @@ public final class TerminalSession {
         #else
         let launcher = executable.deletingLastPathComponent().appendingPathComponent("T3ShellLauncher").path
         #endif
-        try start(launcher: launcher, shell: Self.defaultShell, directory: directory,
+        let login = Self.defaultLogin
+        try start(launcher: launcher, shell: login.shell, directory: directory, home: login.home,
                   columns: columns, rows: rows, onData: onData, onExit: onExit)
     }
 
-    internal func start(launcher: String, shell: String, directory: String?, columns: Int, rows: Int,
+    internal func start(launcher: String, shell: String, directory: String?, home: String? = nil,
+                        columns: Int, rows: Int,
                         onData: @escaping (Data) -> Void, onExit: @escaping (Int32) -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
         guard current?.isFinished != false else { throw POSIXError(.EBUSY) }
-        guard [launcher, shell, directory ?? ""].allSatisfy({ !$0.utf8.contains(0) }) else {
+        guard [launcher, shell, directory ?? "", home ?? ""].allSatisfy({ !$0.utf8.contains(0) }) else {
             throw POSIXError(.EINVAL)
         }
 
         var terminal = t3_pty()
         var failure = t3_failure()
         let size = TerminalSize(columns: columns, rows: rows)
-        guard t3_start(launcher, shell, directory ?? "", Self.loginLocale, size.columns, size.rows, &terminal, &failure) == 0 else {
+        guard t3_start(launcher, shell, directory ?? "", Self.loginLocale, home ?? "", size.columns, size.rows, &terminal, &failure) == 0 else {
             let operation = String(cString: t3_operation(failure))
             let reason = String(cString: strerror(failure.number))
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure.number),
@@ -65,26 +67,36 @@ public final class TerminalSession {
         return [language, locale.regionCode].compactMap { $0 }.joined(separator: "_") + ".UTF-8"
     }
 
-    private static var defaultShell: String {
-        #if os(iOS) && !targetEnvironment(simulator)
-        // The rootless bootstrap has a separate login-shell database for mobile.
-        var candidates = [String]()
-        if let accounts = try? String(contentsOfFile: "/var/jb/etc/passwd", encoding: .utf8) {
-            for line in accounts.split(separator: "\n") {
-                let fields = line.split(separator: ":", omittingEmptySubsequences: false)
-                if fields.count == 7, UInt32(fields[2]) == getuid(), fields[6].hasPrefix("/") {
-                    let configured = String(fields[6])
-                    if !configured.hasPrefix("/var/jb/") { candidates.append("/var/jb" + configured) }
-                    candidates.append(configured)
-                    break
-                }
+    internal static func rootlessAccount(in database: String, uid: uid_t) -> (shell: String?, home: String?)? {
+        for line in database.split(whereSeparator: \.isNewline) {
+            let fields = line.split(separator: ":", omittingEmptySubsequences: false)
+            if fields.count == 7, UInt32(fields[2]) == uid {
+                let shell = fields[6].hasPrefix("/") ? String(fields[6]) : nil
+                let home = fields[5].hasPrefix("/") ? String(fields[5]) : nil
+                return (shell, home)
             }
+        }
+        return nil
+    }
+
+    private static var defaultLogin: (shell: String, home: String?) {
+        #if os(iOS) && !targetEnvironment(simulator)
+        // The bootstrap can give this UID a different home and shell from iOS.
+        let account = (try? String(contentsOfFile: "/var/jb/etc/passwd", encoding: .utf8))
+            .flatMap { rootlessAccount(in: $0, uid: getuid()) }
+        let home = account?.home
+        var candidates = [String]()
+        if let configured = account?.shell {
+            if !configured.hasPrefix("/var/jb/") { candidates.append("/var/jb" + configured) }
+            candidates.append(configured)
         }
         candidates += ["/var/jb/usr/bin/zsh", "/var/jb/usr/bin/bash", "/var/jb/usr/bin/fish", "/var/jb/bin/sh"]
         #else
+        let home: String? = nil
         let candidates = [ProcessInfo.processInfo.environment["SHELL"] ?? "", "/bin/zsh", "/bin/sh"]
         #endif
-        return candidates.first { $0.hasPrefix("/") && access($0, X_OK) == 0 } ?? "/bin/sh"
+        let shell = candidates.first { $0.hasPrefix("/") && access($0, X_OK) == 0 } ?? "/bin/sh"
+        return (shell, home)
     }
 
     private var worker: SessionWorker? {

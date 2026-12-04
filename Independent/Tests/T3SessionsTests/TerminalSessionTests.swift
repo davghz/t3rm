@@ -60,6 +60,22 @@ final class TerminalSessionTests: XCTestCase {
             .first(where: { access($0, X_OK) == 0 }) ?? "missing-T3ShellLauncher"
     }
 
+    func testUsesHomeAndLoginShellOfMatchingBootstrapAccount() {
+        let database = """
+            malformed
+            root:*:0:0:root:/var/jb/var/root:/bin/sh
+            mobile:*:501:501:Mobile User:/var/jb/var/mobile:/var/jb/bin/zsh
+            other:*:502:502:Other::relative-shell
+            """
+        let login = TerminalSession.rootlessAccount(in: database, uid: 501)
+        XCTAssertEqual(login?.home, "/var/jb/var/mobile")
+        XCTAssertEqual(login?.shell, "/var/jb/bin/zsh")
+        let incomplete = TerminalSession.rootlessAccount(in: database, uid: 502)
+        XCTAssertNil(incomplete?.home)
+        XCTAssertNil(incomplete?.shell)
+        XCTAssertNil(TerminalSession.rootlessAccount(in: database, uid: 503))
+    }
+
     func testForegroundCommandTracksThePTYJob() throws {
         let session = TerminalSession()
         XCTAssertFalse(session.foregroundCommandIs("cat"))
