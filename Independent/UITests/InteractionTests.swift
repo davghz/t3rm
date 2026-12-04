@@ -425,6 +425,7 @@ final class InteractionTests: XCTestCase {
     }
 
     func testLivePromptAndPTYResizeWithKeyboard() throws {
+        let fullHeight = terminal.frame.height
         terminal.tap()
         let keyboard = app.keyboards.firstMatch
         let shelf = app.scrollViews["t3rm.keyShelf"]
@@ -441,24 +442,34 @@ final class InteractionTests: XCTestCase {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in promptRows() != nil }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         let compactRows = try XCTUnwrap(promptRows())
+        // The insertion view is one terminal cell high. UIKit can restore
+        // either a full keyboard or just its accessory with hardware input.
+        let cellHeight = app.textViews["t3rm.input"].frame.height
+        XCTAssertGreaterThan(cellHeight, 0)
+        XCTAssertEqual(compactRows, Int(terminal.frame.height / cellHeight))
 
-        let start = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96))
-        let end = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
-        start.press(forDuration: 0.08, thenDragTo: end)
-        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            !keyboard.exists && (promptRows() ?? 0) > compactRows
+        let start = shelf.buttons["Escape"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 150)))
+        // UIKit can remove the keyboard from the accessibility tree before
+        // the accessory and the final viewport resize have finished animating.
+        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            !keyboard.exists && !shelf.exists && abs(terminal.frame.height - fullHeight) <= 1 &&
+                (promptRows() ?? 0) > compactRows
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 8), .completed,
                        "Expected PTY rows to grow from \(compactRows). \(app.debugDescription)")
         let expandedRows = try XCTUnwrap(promptRows())
+        XCTAssertEqual(expandedRows, Int(terminal.frame.height / cellHeight))
 
         terminal.tap()
-        let reopened = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            keyboard.exists && shelf.exists && promptRows() == compactRows
+        let reopened = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            guard shelf.exists, let rows = promptRows() else { return false }
+            return rows < expandedRows && rows == Int(terminal.frame.height / cellHeight)
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [reopened], timeout: 8), .completed,
+                       "Expected the PTY to match the reopened viewport. \(app.debugDescription)")
         XCTAssertLessThanOrEqual(terminal.frame.maxY, shelf.frame.minY + 1)
-        print("PTY rows with keyboard shown, hidden, reopened: \(compactRows), \(expandedRows), \(compactRows)")
+        print("PTY rows with keyboard shown, hidden, reopened: \(compactRows), \(expandedRows), \(try XCTUnwrap(promptRows()))")
     }
 
     func testSingleTapReopensKeyboardAfterScrollingHistory() throws {
