@@ -30,11 +30,12 @@ final class TerminalDeviceTests: XCTestCase {
         }
         if mode == "prompt" {
             let canvas = target.descendants(matching: .any)["t3rm.terminal"].firstMatch
-            let ready = NSPredicate { _, _ in !(canvas.value as? String ?? "").isEmpty }
-            _ = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 5)
+            // This fixture uses a stock zsh account. %m expands to the first hostname component.
+            let hostname = try XCTUnwrap(ProcessInfo.processInfo.hostName.split(separator: ".").first)
+            let ready = NSPredicate { _, _ in (canvas.value as? String ?? "").contains(String(hostname)) }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 5),
+                           .completed, "Expected the stock prompt to contain \(hostname)")
             let prompt = try XCTUnwrap(canvas.value as? String)
-            XCTAssertFalse(prompt.isEmpty)
-            XCTAssertFalse(prompt.contains("%"), prompt)
             let text = XCTAttachment(string: prompt)
             text.name = "Fresh default prompt"
             text.lifetime = .keepAlways

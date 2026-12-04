@@ -40,7 +40,15 @@ python3 run_ui.py "$QA_TESTRUN" "$QA_DEVICE" review editing edit01 "$QA_EVIDENCE
 python3 compare.py "$QA_EVIDENCE" baseline01 review01 > "$QA_EVIDENCE/comparison.csv"
 ```
 
-The `prompt` mode checks a fresh compact prompt and verifies a command can print a literal percent sign. For the four-tab measurement, copy `interaction.py` beside `replay.py`, then run these two host commands concurrently using the same new tag.
+Run `prompt` mode with a stock zsh account. It checks the hostname in the fresh prompt and verifies that a command can print a literal percent sign.
+
+For rootless startup and keyboard checks, use the side-by-side review package on iOS 15:
+
+- In the first session, compare `pwd -L`, `echo "$HOME"`, and the home field for the current UID in `/var/jb/etc/passwd`. They should agree. Where the shell reports its working directory to t3rm, change directories and split the pane; the split should inherit that directory and retain the same home.
+- With Bash installed and the locale set to System, enter `bash`, run `printf '%s\n' 'café'` and `locale charmap`, then `exit`. Verify the character echoes correctly, the charmap is UTF-8, and control returns to the original shell.
+- Start with the prompt on the last row. Hide and reopen the keyboard at the live prompt, then repeat from scrollback. In each case, check that the prompt appears above the accessory shelf before typing. Check in a split as well. Compare `stty size` with the keyboard shown and hidden, using a hardware keyboard or a delayed command to sample the hidden state.
+
+For the four-tab measurement, copy `interaction.py` beside `replay.py`, then run these two host commands concurrently using the same new tag.
 
 ```sh
 python3 run_ui.py "$QA_TESTRUN" "$QA_DEVICE" review interaction tabs01 "$QA_EVIDENCE"
