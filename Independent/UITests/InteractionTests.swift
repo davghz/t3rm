@@ -322,8 +322,9 @@ final class InteractionTests: XCTestCase {
         let baseline = shelf.frame
         more.tap()
         XCTAssertTrue(extra.waitForExistence(timeout: 5))
-        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            abs(shelf.frame.minY - baseline.minY) <= 2 && abs(extra.frame.height - baseline.height) <= 2
+        let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            abs(shelf.frame.minY - baseline.minY) <= 2 && abs(extra.frame.height - baseline.height) <= 2 &&
+                abs(terminal.frame.maxY - extra.frame.minY) <= 1
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed,
                        "Collapsed base \(baseline), expanded base \(shelf.frame), extra \(extra.frame)")
@@ -514,7 +515,11 @@ final class InteractionTests: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "One tap on scrollback should reopen the keyboard")
         XCTAssertTrue(screenContains("scroll-ready>"), "Reopening the keyboard should show the live prompt before typing")
         XCTAssertTrue(shelf.exists)
-        XCTAssertLessThanOrEqual(terminal.frame.maxY, shelf.frame.minY + 1, "The terminal should end above the keyboard shelf")
+        let aligned = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+            abs(terminal.frame.maxY - shelf.frame.minY) <= 1
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [aligned], timeout: 5), .completed,
+                       "Terminal \(terminal.frame) should meet the accessory shelf \(shelf.frame)")
         app.typeText("ok\n")
         XCTAssertTrue(screenContains("scroll-clean"))
     }

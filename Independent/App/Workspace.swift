@@ -89,6 +89,7 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
     private var chrome = TerminalChrome.current
     private let panes = PaneDeck()
     private let root = UIStackView()
+    private lazy var workspaceBottom = root.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
     private var tabs: [TerminalTab] = []
     private var selected = 0
     private var foreground = true
@@ -110,7 +111,7 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
             root.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             root.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             root.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            root.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            workspaceBottom,
             toolbar.heightAnchor.constraint(equalToConstant: 46),
             headerBackground.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             headerBackground.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -125,6 +126,26 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
                                                name: .terminalSettingsChanged, object: nil)
         applyAppearance()
         newTab()
+        NotificationCenter.default.addObserver(self, selector: #selector(updateWorkspaceBottom),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateWorkspaceBottom),
+                                               name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+    }
+
+    @objc private func updateWorkspaceBottom() {
+        // The iPad keyboard guide can stop at the keys, below our accessory.
+        // Subtract only the portion of the docked shelf above the guide.
+        let guide = view.keyboardLayoutGuide.layoutFrame
+        var overlap: CGFloat = 0
+        if let input = tabs.isEmpty ? nil : current.active?.input, input.isFirstResponder,
+           let shelf = input.inputAccessoryView, let scene = view.window?.windowScene,
+           shelf.window?.windowScene === scene, guide.minY < view.safeAreaLayoutGuide.layoutFrame.maxY {
+            let frame = shelf.convert(shelf.bounds, to: view)
+            if frame.minX <= guide.minX + 1, frame.maxX >= guide.maxX - 1, frame.maxY >= guide.minY - 1 {
+                overlap = min(frame.height, max(0, guide.minY - frame.minY))
+            }
+        }
+        if workspaceBottom.constant != -overlap { workspaceBottom.constant = -overlap }
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { chrome.isDark ? .lightContent : .darkContent }
@@ -268,6 +289,7 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        updateWorkspaceBottom()
         let axis: NSLayoutConstraint.Axis = view.bounds.width >= view.bounds.height ? .horizontal : .vertical
         if panes.axis != axis { panes.axis = axis }
     }
