@@ -428,8 +428,8 @@ final class InteractionTests: XCTestCase {
         terminal.tap()
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        command("for i in {1..160}; do echo row-$i; done; printf 'scroll-%s\\n' ready; IFS= read -r line; [ \"$line\" = ok ] && printf 'scroll-%s\\n' clean")
-        XCTAssertTrue(screenContains("scroll-ready"))
+        command("for i in {1..160}; do echo row-$i; done; printf 'scroll-%s> ' ready; IFS= read -r line; [ \"$line\" = ok ] && printf 'scroll-%s\\n' clean")
+        XCTAssertTrue(screenContains("scroll-ready>"))
 
         func firstVisibleRow() -> Int? {
             let text = terminal.value as? String ?? ""
@@ -454,8 +454,19 @@ final class InteractionTests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed)
 
+        // The larger viewport can expose the prompt again. Start the focus tap
+        // from history where the prompt is definitely offscreen.
+        let historyStart = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        let historyEnd = terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+        historyStart.press(forDuration: 0.08, thenDragTo: historyEnd, withVelocity: .slow, thenHoldForDuration: 0.1)
+        let inHistory = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@ AND NOT (value CONTAINS %@)", "row-", "scroll-ready>"), object: terminal)
+        XCTAssertEqual(XCTWaiter.wait(for: [inHistory], timeout: 5), .completed)
+
         terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.25)).tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "One tap on scrollback should reopen the keyboard")
+        XCTAssertTrue(screenContains("scroll-ready>"), "Reopening the keyboard should show the live prompt before typing")
+        XCTAssertTrue(shelf.exists)
+        XCTAssertLessThanOrEqual(terminal.frame.maxY, shelf.frame.minY + 1, "The terminal should end above the keyboard shelf")
         app.typeText("ok\n")
         XCTAssertTrue(screenContains("scroll-clean"))
     }

@@ -276,7 +276,13 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
         input.onPaste = { [weak self] in self?.pasteContent() }
         input.onCopy = { [weak self] in self?.showTranscript(search: false) }
         input.onFocus = { [weak self] focused in
-            self?.model.send { modes in modes.focusReporting ? Data((focused ? "\u{1b}[I" : "\u{1b}[O").utf8) : Data() }
+            guard let self = self else { return }
+            if focused {
+                self.following = true
+                self.generation += 1
+                self.invalidate()
+            }
+            self.model.send { modes in modes.focusReporting ? Data((focused ? "\u{1b}[I" : "\u{1b}[O").utf8) : Data() }
         }
         input.onDictationListeningChanged = { [weak self] listening in
             self?.setDictationListening(listening)
