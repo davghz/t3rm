@@ -62,7 +62,12 @@ public final class TerminalSession {
 
     private static var loginLocale: String {
         let requested = UserDefaults.standard.string(forKey: "preferredLocale") ?? ""
-        let locale = Locale(identifier: requested.isEmpty ? Locale.current.identifier : requested)
+        if !requested.isEmpty && !requested.utf8.contains(0) { return requested }
+        let inherited = ProcessInfo.processInfo.environment
+        if ["LC_ALL", "LC_CTYPE", "LANG"].contains(where: { !(inherited[$0] ?? "").isEmpty }) {
+            return "" // The launcher validates the inherited shell locale in System mode.
+        }
+        let locale = Locale.current
         guard let language = locale.languageCode, language.utf8.count <= 8 else { return "en_US.UTF-8" }
         return [language, locale.regionCode].compactMap { $0 }.joined(separator: "_") + ".UTF-8"
     }

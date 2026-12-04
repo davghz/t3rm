@@ -3,6 +3,7 @@
 #include <TargetConditionals.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <locale.h>
 #include <pwd.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -25,6 +26,48 @@ static int usable_home(const char *path) {
     struct stat info;
     return path && path[0] == '/' && stat(path, &info) == 0 &&
            S_ISDIR(info.st_mode) && access(path, X_OK) == 0;
+}
+
+static int locale_available(const char *name, int categories) {
+    if (!name || !*name) return 0;
+    locale_t locale = newlocale(categories, name, NULL);
+    if (!locale) return 0;
+    freelocale(locale);
+    return 1;
+}
+
+static int keep_valid_locale(const char *variable, int categories) {
+    const char *name = getenv(variable);
+    if (locale_available(name, categories)) return 1;
+    unsetenv(variable);
+    return 0;
+}
+
+static void configure_locale(const char *requested) {
+    if (locale_available(requested, LC_ALL_MASK)) {
+        unsetenv("LC_ALL");
+        unsetenv("LC_CTYPE");
+        environment("LANG", requested);
+        return;
+    }
+    int valid_lang = keep_valid_locale("LANG", LC_ALL_MASK);
+    // Some iOS installs provide UTF-8 only for character classification.
+    // Exporting a category-only locale as LANG breaks setlocale(LC_ALL, "").
+    if (locale_available(requested, LC_CTYPE_MASK)) {
+        unsetenv("LC_ALL");
+        environment("LC_CTYPE", requested);
+        return;
+    }
+    int valid_all = keep_valid_locale("LC_ALL", LC_ALL_MASK);
+    int valid_ctype = keep_valid_locale("LC_CTYPE", LC_CTYPE_MASK);
+    if (valid_all || valid_ctype || (!*requested && valid_lang)) return;
+    const char *candidates[] = {"UTF-8", "C.UTF-8", "en_US.UTF-8", "C", NULL};
+    for (size_t i = 0; candidates[i]; i++) {
+        if (locale_available(candidates[i], LC_CTYPE_MASK)) {
+            environment("LC_CTYPE", candidates[i]);
+            return;
+        }
+    }
 }
 
 int t3_run_launcher(int argc, char **argv) {
@@ -50,7 +93,7 @@ int t3_run_launcher(int argc, char **argv) {
     environment("TERM_PROGRAM", "t3rm");
     environment("LC_TERMINAL", "t3rm");
     environment("SHELL", shell);
-    if (*argv[3]) environment("LANG", argv[3]);
+    configure_locale(argv[3]);
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
     environment("PATH", "/var/jb/usr/local/bin:/var/jb/usr/bin:/var/jb/bin:/var/jb/usr/sbin:/var/jb/sbin:/usr/bin:/bin:/usr/sbin:/sbin");
 #endif

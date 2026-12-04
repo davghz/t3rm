@@ -103,6 +103,56 @@ final class TerminalSessionTests: XCTestCase {
         XCTAssertTrue(session.tryWrite(Data((command + "\n").utf8)))
     }
 
+    func testLocalePreferenceAndFallbackInInteractiveBash() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let wrapper = directory.appendingPathComponent("launch-with-locale")
+        try FileManager.default.createSymbolicLink(at: directory.appendingPathComponent("helper"),
+                                                   withDestinationURL: URL(fileURLWithPath: launcher))
+        // Isolate inherited overrides to this child and skip local Bash startup files.
+        try """
+        #!/bin/sh
+        IFS= read -r inherited < "${0%/*}/inherited"
+        export LANG="$inherited" LC_ALL="$inherited" LC_CTYPE="$inherited"
+        export HISTFILE=/dev/null
+        exec "${0%/*}/helper" "$@"
+        """.write(to: wrapper, atomically: true, encoding: .utf8)
+        let shell = directory.appendingPathComponent("bash")
+        try "#!/bin/sh\nexec /bin/bash --noprofile --norc -i\n".write(to: shell, atomically: true, encoding: .utf8)
+        for file in [wrapper, shell] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        }
+
+        let defaults = UserDefaults.standard
+        let savedLocale = defaults.object(forKey: "preferredLocale")
+        defer { defaults.set(savedLocale, forKey: "preferredLocale") }
+        for (requested, inherited, charmap) in [("missing_t3rm_locale", "missing_t3rm_locale", "UTF-8"),
+                                               ("UTF-8", "C", "UTF-8"), ("C", "en_US.UTF-8", "US-ASCII")] {
+            try (inherited + "\n").write(to: directory.appendingPathComponent("inherited"), atomically: true, encoding: .utf8)
+            defaults.set(requested, forKey: "preferredLocale")
+            let session = TerminalSession()
+            defer { session.close() }
+            let output = Output()
+            try session.start(launcher: wrapper.path, shell: shell.path, directory: directory.path,
+                              columns: 100, rows: 24, onData: output.append, onExit: output.exit)
+            command("printf 'CHARMAP=%s\\n' \"$(/usr/bin/locale charmap)\"", session)
+            XCTAssertTrue(output.waitFor("CHARMAP=\(charmap)\r\n"), output.text)
+            command("/bin/bash --noprofile --norc -i", session)
+            if charmap == "UTF-8" {
+                command("printf 'TEXT=%s\\n' 'café雪'", session)
+                XCTAssertTrue(output.waitFor("TEXT=café雪\r\n"), output.text)
+            }
+            command("printf 'NESTED=%s\\n' \"$(/usr/bin/locale charmap)\"; " +
+                    "test -z \"$LC_ALL\" && test \"$LANG\" != missing_t3rm_locale && " +
+                    "test \"$LC_CTYPE\" != missing_t3rm_locale; exit $?", session)
+            command("exit $?", session)
+            XCTAssertTrue(output.waitForExit(), output.text)
+            XCTAssertEqual(output.status, 0, output.text)
+            XCTAssertTrue(output.text.contains("NESTED=\(charmap)\r\n"), output.text)
+        }
+    }
+
     func testControllingTTYDirectoryEnvironmentAndResize() throws {
         let session = TerminalSession()
         defer { session.close() }
