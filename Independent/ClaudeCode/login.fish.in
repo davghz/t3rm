@@ -1,0 +1,12 @@
+if status is-interactive; and test "$T3RM_BUNDLE_ID" = '@BUNDLE_ID@'; and test "$TERM_PROGRAM" = t3rm
+    if not functions -q claude; and contains -- /var/jb/usr/bin/claude (command -s claude)
+        function claude
+            if test -t 0; and test -t 1
+                set -lx NODE_OPTIONS (string join ' ' -- '--require="@MODULE@"' $NODE_OPTIONS)
+                command claude $argv
+            else
+                command claude $argv
+            end
+        end
+    end
+end

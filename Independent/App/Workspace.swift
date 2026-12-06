@@ -16,6 +16,9 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     private var connected: [String: ObjectIdentifier] = [:]
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        if let identifier = Bundle.main.bundleIdentifier {
+            setenv("T3RM_BUNDLE_ID", identifier, 1)
+        }
         Preferences.register()
         UIDevice.current.isBatteryMonitoringEnabled = true
         return true

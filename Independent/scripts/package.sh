@@ -23,6 +23,9 @@ app="$temp/deb/var/jb/Applications/$identifier.app"
 mkdir -p "$temp/deb/DEBIAN" "$(dirname "$app")"
 if [[ "$variant" == production ]]; then app="$temp/deb/var/jb/Applications/t3rm.app"; fi
 ditto "$derived/Build/Products/Release-iphoneos/t3rm.app" "$app"
+mkdir -p "$app/ClaudeCode"
+cp ClaudeCode/compact-welcome.cjs "$app/ClaudeCode/"
+sh ClaudeCode/stage-profiles.sh "$temp/deb" "$identifier" "${app#"$temp/deb"}/ClaudeCode/compact-welcome.cjs"
 ldid -S "$app/T3ShellLauncher"
 ldid -S"packaging/terminal.entitlements" "$app/t3rm"
 # Xcode can reuse products from a build with a restrictive umask.

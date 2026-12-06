@@ -30,6 +30,11 @@ with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
     subprocess.run(["dpkg-deb", "-x", str(deb), scratch], check=True)
     app = root / "var" / "jb" / "Applications" / (app_name + ".app")
+    module = app / "ClaudeCode/compact-welcome.cjs"
+    require(module.is_file(), "Missing Claude terminal layout")
+    for folder, extension in [("etc/profile.d", "sh"), ("usr/share/fish/vendor_conf.d", "fish")]:
+        profile = root / "var/jb" / folder / f"{bundle}-claude.{extension}"
+        require("/" + module.relative_to(root).as_posix() in profile.read_text(), "Wrong Claude profile path")
     info = plistlib.loads((app / "Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == bundle, "Bundle identifier mismatch")
     require(info["MinimumOSVersion"] == "15.1.1", "Deployment target mismatch")

@@ -16,7 +16,7 @@ Review packages install beside the existing app. To build an in-place upgrade fo
 
 ## Use t3rm
 
-Tap the terminal to type. Use **+** for a shell tab and the magnifying glass to search. On a narrow screen, the **…** menu contains **Split Pane** and **Settings**. Wider windows show both controls in the tab bar. The keyboard shelf keeps **Esc**, **Ctrl**, **Alt**, and **Fn** within reach. Locally installed Claude Code, Codex, OpenCode, and terminal editors run in ordinary shell sessions.
+Tap the terminal to type. Use **+** for a shell tab and the magnifying glass to search. On a narrow screen, the **…** menu contains **Split Pane** and **Settings**. Wider windows show both controls in the tab bar. The keyboard shelf keeps **Esc**, **Ctrl**, **Alt**, and **Fn** within reach. Locally installed Claude Code, Codex, OpenCode, and terminal editors run in ordinary shell sessions. On rootless iOS, the packaged Claude Code 2.1.112 welcome screen adapts to the keyboard and pane size. Changing themes preserves shell scrollback.
 
 [Build instructions and simulator tests](Independent/README.md) · [Physical-device checks](Independent/DeviceQA) · [Report an issue](https://github.com/davghz/t3rm/issues)
 

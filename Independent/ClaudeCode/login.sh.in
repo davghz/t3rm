@@ -1,0 +1,11 @@
+# Procursus sources this from the Bash and Zsh login profiles.
+if [ "${T3RM_BUNDLE_ID-}" = '@BUNDLE_ID@' ] && [ "${TERM_PROGRAM-}" = t3rm ] &&
+   [ "$(command -v claude)" = /var/jb/usr/bin/claude ]; then
+    claude() {
+        if [ -t 0 ] && [ -t 1 ]; then
+            NODE_OPTIONS='--require="@MODULE@"'"${NODE_OPTIONS:+ $NODE_OPTIONS}" command claude "$@"
+        else
+            command claude "$@"
+        fi
+    }
+fi
