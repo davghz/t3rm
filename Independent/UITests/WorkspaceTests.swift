@@ -99,7 +99,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(second.waitForExistence(timeout: 5))
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
-        app.buttons["t3rm.settings"].tap()
+        app.landscapeToolbarButton("t3rm.settings").tap()
         XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 5))
     }
 }

@@ -150,7 +150,7 @@ final class InteractionTests: XCTestCase {
 
     func testFirstTapSelectsInactivePaneAndSecondTapOpensKeyboard() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        splitPane()
+        app.landscapeToolbarButton("t3rm.split").tap()
         let panes = app.descendants(matching: .any).matching(identifier: "t3rm.terminal")
         XCTAssertEqual(panes.count, 2)
         let ordered = panes.allElementsBoundByIndex.sorted { $0.frame.midX < $1.frame.midX }
@@ -240,6 +240,7 @@ final class InteractionTests: XCTestCase {
 
     func testCustomPromptAndLiteralPercent() {
         terminal.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         // Use a clean interactive shell so the host's prompt hooks cannot replace this fixture.
         command("exec /usr/bin/env PROMPT='ca''se%%> ' /bin/zsh -dfi")
         let customPrompt = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ENDSWITH %@", "case%>"), object: terminal)
