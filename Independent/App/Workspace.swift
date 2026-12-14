@@ -315,10 +315,22 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
     private var waitingForPresentation = false
     private var wasBackgrounded = false
 
+    // Emoji search can own text focus while the terminal shelf stays onscreen.
+    // A keyboard guide alone could belong to an unrelated editor.
+    private func hasVisibleShelf(_ input: TerminalInput) -> Bool {
+        guard let scene = input.window?.windowScene, let shelf = input.inputAccessoryView,
+              let host = shelf.window, host.windowScene === scene,
+              !host.isHidden, !shelf.isHidden, host.alpha > 0, shelf.alpha > 0 else { return false }
+        let frame = shelf.convert(shelf.bounds, to: view)
+        return view.bounds.intersection(frame).height > 1
+    }
+
     func prepareForDeactivation() {
         keyboardGeneration += 1
         waitingForPresentation = false
-        guard suspendedPanes.isEmpty, !tabs.isEmpty, let pane = current.active, pane.input.isFirstResponder else { return }
+        guard suspendedPanes.isEmpty, !tabs.isEmpty, let pane = current.active,
+              pane.input.isFirstResponder || (presentedViewController == nil && hasVisibleShelf(pane.input))
+        else { return }
         typingPane = pane
         // A temporary keyboard dismissal must not reflow the terminal during an app switch.
         suspendedPanes = panes.paneViews
