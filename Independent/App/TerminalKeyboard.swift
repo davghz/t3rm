@@ -79,6 +79,13 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     var onFocus: ((Bool) -> Void)?
     var onDictationListeningChanged: ((Bool) -> Void)?
     var dictationCursor: () -> DictationCursor = { .visible(previous: nil) }
+    // Resigning can unmark (and therefore send) an unfinished candidate.
+    var canRestartKeyboard: Bool {
+        !hasComposition && markedTextRange == nil && text.isEmpty &&
+        dictationPlaceholders.isEmpty && dictationResultState == .idle &&
+        textInputMode?.primaryLanguage != "dictation"
+    }
+
     private var hasComposition = false
     private var dictationPlaceholders = Set<NSObject>()
     private enum DictationResultState { case idle, recordingEnded, placeholderRemoved }

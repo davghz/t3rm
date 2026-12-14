@@ -135,6 +135,8 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
                                                name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateWorkspaceBottom),
                                                name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardPresented),
+                                               name: UIResponder.keyboardDidShowNotification, object: nil)
     }
 
     @objc private func updateWorkspaceBottom() {
@@ -309,7 +311,13 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
     private weak var typingPane: TerminalPane?
     private var suspendedPanes: [TerminalPane] = []
 
+    private var keyboardGeneration = 0
+    private var waitingForPresentation = false
+    private var wasBackgrounded = false
+
     func prepareForDeactivation() {
+        keyboardGeneration += 1
+        waitingForPresentation = false
         guard suspendedPanes.isEmpty, !tabs.isEmpty, let pane = current.active, pane.input.isFirstResponder else { return }
         typingPane = pane
         // A temporary keyboard dismissal must not reflow the terminal during an app switch.
@@ -319,26 +327,80 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
 
     func restoreKeyboard() {
         guard !suspendedPanes.isEmpty else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, !self.suspendedPanes.isEmpty,
-                  self.view.window?.windowScene?.activationState == .foregroundActive else { return }
-            if let pane = self.typingPane, !self.tabs.isEmpty, self.current.active === pane,
-               pane.active, pane.window?.isKeyWindow == true, self.presentedViewController == nil {
-                // Keep marked text and selection intact when UIKit retained the responder.
-                pane.focus()
-                if pane.input.isFirstResponder { pane.input.reloadInputViews() }
+        keyboardGeneration += 1
+        // Let the system search keyboard leave before requesting our own session.
+        requestKeyboard(generation: keyboardGeneration, attempts: 10)
+    }
+
+    private func requestKeyboard(generation: Int, attempts: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self = self, generation == self.keyboardGeneration else { return }
+            guard let pane = self.typingPane, !self.tabs.isEmpty, self.current.active === pane,
+                  pane.active, self.presentedViewController == nil else {
+                self.finishKeyboardRestore()
+                return
             }
-            self.typingPane = nil
-            self.view.setNeedsLayout()
-            self.view.layoutIfNeeded()
-            self.updateWorkspaceBottom()
-            self.view.layoutIfNeeded()
-            for pane in self.suspendedPanes { pane.awaitingKeyboardLayout = false }
-            self.suspendedPanes.removeAll()
+            if let window = pane.window, window.isKeyWindow,
+               window.windowScene?.activationState == .foregroundActive {
+                if self.wasBackgrounded, pane.input.isFirstResponder, pane.input.canRestartKeyboard,
+                   attempts > 1 {
+                    // UIKit may have restored the old responder during foregrounding.
+                    pane.input.resignFirstResponder()
+                    self.requestKeyboard(generation: generation, attempts: attempts - 1)
+                    return
+                }
+                if pane.input.isFirstResponder {
+                    // A transient interruption or protected composition kept focus.
+                    self.finishKeyboardRestore()
+                    return
+                }
+                self.waitingForPresentation = true
+                pane.focus()
+                guard generation == self.keyboardGeneration else { return }
+                if pane.input.isFirstResponder {
+                    // Hardware keyboards need not produce a didShow notification.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                        guard let self = self, generation == self.keyboardGeneration else { return }
+                        self.finishKeyboardRestore()
+                    }
+                    return
+                }
+                self.waitingForPresentation = false
+            }
+            if attempts > 1 {
+                self.requestKeyboard(generation: generation, attempts: attempts - 1)
+            } else {
+                self.finishKeyboardRestore()
+            }
         }
     }
 
+    @objc private func keyboardPresented() {
+        guard waitingForPresentation, typingPane?.input.isFirstResponder == true,
+              typingPane?.window?.isKeyWindow == true else { return }
+        finishKeyboardRestore()
+    }
+
+    private func finishKeyboardRestore() {
+        keyboardGeneration += 1
+        waitingForPresentation = false
+        wasBackgrounded = false
+        typingPane = nil
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        updateWorkspaceBottom()
+        view.layoutIfNeeded()
+        for pane in suspendedPanes { pane.awaitingKeyboardLayout = false }
+        suspendedPanes.removeAll()
+    }
+
     func setForeground(_ value: Bool) {
+        // Reloading an already-focused input can retain the accessory and a
+        // detached system keyboard. End the session before another app takes it.
+        if !value, let input = typingPane?.input {
+            wasBackgrounded = true
+            if input.isFirstResponder, input.canRestartKeyboard { input.resignFirstResponder() }
+        }
         foreground = value
         for tab in tabs { for pane in tab.panes { pane.inForeground = value } }
     }

@@ -5,6 +5,48 @@ import T3Engine
 
 @MainActor
 final class KeyboardTests: XCTestCase {
+    func testBackgroundReleasesAndRestoresTerminalResponder() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive })
+        let window = try XCTUnwrap(scene.windows.first { $0.isKeyWindow })
+        let workspace = try XCTUnwrap(window.rootViewController as? WorkspaceController)
+        func activePane(in view: UIView) -> TerminalPane? {
+            if let pane = view as? TerminalPane, pane.active { return pane }
+            for child in view.subviews {
+                if let pane = activePane(in: child) { return pane }
+            }
+            return nil
+        }
+        let pane = try XCTUnwrap(activePane(in: workspace.view))
+        pane.focus()
+        defer { pane.input.resignFirstResponder() }
+        XCTAssertTrue(pane.input.isFirstResponder)
+        workspace.prepareForDeactivation()
+        workspace.setForeground(false)
+        XCTAssertFalse(pane.input.isFirstResponder)
+        XCTAssertTrue(pane.awaitingKeyboardLayout)
+        workspace.setForeground(true)
+        workspace.restoreKeyboard()
+        let restored = expectation(description: "terminal regained focus and layout")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+            XCTAssertTrue(pane.input.isFirstResponder)
+            XCTAssertFalse(pane.awaitingKeyboardLayout)
+            restored.fulfill()
+        }
+        wait(for: [restored], timeout: 3)
+    }
+
+    func testKeyboardRestartProtectsUncommittedText() {
+        let input = TerminalInput()
+        XCTAssertTrue(input.canRestartKeyboard)
+        input.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0))
+        XCTAssertFalse(input.canRestartKeyboard)
+        input.insertText("你")
+        XCTAssertTrue(input.canRestartKeyboard)
+        input.text = "provisional"
+        XCTAssertFalse(input.canRestartKeyboard)
+    }
+
     private final class Phrase: UIDictationPhrase {
         private let utterance: String
         init(_ value: String) { utterance = value; super.init() }
