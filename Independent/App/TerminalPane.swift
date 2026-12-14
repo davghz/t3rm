@@ -167,6 +167,7 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
     private var copyDeadline: TimeInterval = -.infinity
     private var bellGeneration = 0
     private(set) var directory: String?
+    var awaitingKeyboardLayout = false { didSet { if !awaitingKeyboardLayout { setNeedsLayout() } } }
     var resizing = false { didSet { if !resizing { setNeedsLayout() } } }
     var active = false {
         didSet {
@@ -375,7 +376,7 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
         status.frame = CGRect(x: 4, y: 0, width: max(1,bounds.width-8), height: 34)
         positionInput()
         busyWithLayout = false
-        guard !resizing, bounds.width > 20, bounds.height > 20 else { return }
+        guard !resizing, !awaitingKeyboardLayout, bounds.width > 20, bounds.height > 20 else { return }
         let newColumns = max(2, Int((bounds.width - 2 * canvas.horizontalInset)/canvas.cellSize.width))
         let newRows = max(1, Int(scroll.bounds.height / canvas.cellSize.height))
         guard columns != newColumns || rowCount != newRows else { return }
@@ -462,9 +463,9 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
         let cell = canvas.cellSize
         let frame = canvas.frameData
         let row = (frame?.cursorLine ?? 0) - (frame?.start ?? 0)
-        let x = min(max(0, bounds.width - 40), canvas.horizontalInset + CGFloat(frame?.cursorColumn ?? 0)*cell.width)
+        let x = min(max(0, bounds.width - cell.width), canvas.horizontalInset + CGFloat(frame?.cursorColumn ?? 0)*cell.width)
         let y = scroll.frame.minY + min(max(0, scroll.bounds.height - cell.height), max(0, CGFloat(row)*cell.height - canvas.fraction))
-        input.frame = CGRect(x: x, y: y, width: min(180, max(40, bounds.width - x)), height: cell.height)
+        input.frame = CGRect(x: x, y: y, width: min(180, bounds.width - x), height: cell.height)
         input.isUserInteractionEnabled = true
         if !listeningIndicator.isHidden {
             let available = bounds.inset(by: safeAreaInsets).insetBy(dx: 6, dy: 6)

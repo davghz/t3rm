@@ -68,6 +68,8 @@ final class TerminalSceneDelegate: UIResponder, UIWindowSceneDelegate {
             DispatchQueue.main.async { [weak self] in self?.workspace?.confirmSSH(command) }
         }
     }
+    func sceneWillResignActive(_ scene: UIScene) { workspace?.prepareForDeactivation() }
+    func sceneDidBecomeActive(_ scene: UIScene) { workspace?.restoreKeyboard() }
     func sceneDidEnterBackground(_ scene: UIScene) { workspace?.setForeground(false) }
     func sceneWillEnterForeground(_ scene: UIScene) { workspace?.setForeground(true) }
     func sceneDidDisconnect(_ scene: UIScene) {
@@ -303,6 +305,39 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
     func closeSessions() {
         for tab in tabs { for pane in tab.panes { pane.model.close(); HistoryBudget.shared.remove(pane) } }
     }
+
+    private weak var typingPane: TerminalPane?
+    private var suspendedPanes: [TerminalPane] = []
+
+    func prepareForDeactivation() {
+        guard suspendedPanes.isEmpty, !tabs.isEmpty, let pane = current.active, pane.input.isFirstResponder else { return }
+        typingPane = pane
+        // A temporary keyboard dismissal must not reflow the terminal during an app switch.
+        suspendedPanes = panes.paneViews
+        for pane in suspendedPanes { pane.awaitingKeyboardLayout = true }
+    }
+
+    func restoreKeyboard() {
+        guard !suspendedPanes.isEmpty else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, !self.suspendedPanes.isEmpty,
+                  self.view.window?.windowScene?.activationState == .foregroundActive else { return }
+            if let pane = self.typingPane, !self.tabs.isEmpty, self.current.active === pane,
+               pane.active, pane.window?.isKeyWindow == true, self.presentedViewController == nil {
+                // Keep marked text and selection intact when UIKit retained the responder.
+                pane.focus()
+                if pane.input.isFirstResponder { pane.input.reloadInputViews() }
+            }
+            self.typingPane = nil
+            self.view.setNeedsLayout()
+            self.view.layoutIfNeeded()
+            self.updateWorkspaceBottom()
+            self.view.layoutIfNeeded()
+            for pane in self.suspendedPanes { pane.awaitingKeyboardLayout = false }
+            self.suspendedPanes.removeAll()
+        }
+    }
+
     func setForeground(_ value: Bool) {
         foreground = value
         for tab in tabs { for pane in tab.panes { pane.inForeground = value } }
