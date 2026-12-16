@@ -359,6 +359,55 @@ final class KeyboardTests: XCTestCase {
         XCTAssertEqual(bytes, Data(" ".utf8))
     }
 
+    @available(iOS 13.4, *)
+    private final class F8Key: UIKey {
+        override var keyCode: UIKeyboardHIDUsage { .keyboardF8 }
+        override var modifierFlags: UIKeyModifierFlags { [] }
+    }
+
+    @available(iOS 13.4, *)
+    private final class F8Press: UIPress {
+        private let f8: UIKey
+        init(_ f8: UIKey) {
+            self.f8 = f8
+            super.init()
+        }
+        override var key: UIKey? { f8 }
+    }
+
+    func testPhysicalF8EmitsOnceUntilEndedOrCancelled() throws {
+        guard #available(iOS 13.4, *) else { throw XCTSkip("UIPress.key requires iOS 13.4") }
+        let input = TerminalInput()
+        let received = recordBytes(from: input)
+        let presses: Set<UIPress> = [F8Press(F8Key())]
+        let f8 = Data("\u{1b}[19~".utf8)
+        input.pressesBegan(presses, with: nil)
+        input.pressesBegan(presses, with: nil)
+        input.pressesEnded(presses, with: nil)
+        XCTAssertEqual(received(), f8)
+        input.pressesBegan(presses, with: nil)
+        input.pressesCancelled(presses, with: nil)
+        input.pressesBegan(presses, with: nil)
+        XCTAssertEqual(received(), f8 + f8 + f8)
+    }
+
+    func testFunctionShelfF8EmitsOneXtermSequencePerTap() throws {
+        let shelf = KeyShelf()
+        var bytes = Data()
+        let modes = TerminalEngine(columns: 12, rows: 2).modes
+        shelf.send = { bytes.append($0.bytes(modes: modes, modifiers: shelf.consume())) }
+        defer { shelf.send = nil }
+        func button(_ label: String, in view: UIView) -> UIButton? {
+            if let button = view as? UIButton, button.accessibilityLabel == label { return button }
+            return view.subviews.lazy.compactMap { button(label, in: $0) }.first
+        }
+        for label in ["More keys", "Function keys", "F8", "F8"] {
+            let key = try XCTUnwrap(button(label, in: shelf))
+            key.sendActions(for: .touchUpInside)
+        }
+        XCTAssertEqual(bytes, Data("\u{1b}[19~\u{1b}[19~".utf8))
+    }
+
     func testCursorKeypadFunctionAndControlEncodings() {
         let engine = TerminalEngine(columns: 10, rows: 2)
         func bytes(_ key: TerminalKey, _ modifiers: UIKeyModifierFlags = []) -> Data {
@@ -375,6 +424,9 @@ final class KeyboardTests: XCTestCase {
         XCTAssertEqual(bytes(.text("x"), [.shift, .control]), Data([24]))
         XCTAssertEqual(bytes(.text("\n"), [.shift]), Data("\u{1b}[13;2u".utf8))
         XCTAssertEqual(bytes(.text("\n")), Data([13]))
+        XCTAssertEqual(bytes(.function(8), [.shift]), Data("\u{1b}[19;2~".utf8))
+        XCTAssertEqual(bytes(.function(8), [.alternate]), Data("\u{1b}[19;3~".utf8))
+        XCTAssertEqual(bytes(.function(8), [.control]), Data("\u{1b}[19;5~".utf8))
         XCTAssertEqual(bytes(.function(12)), Data("\u{1b}[24~".utf8))
         XCTAssertEqual(bytes(.text("c"), [.control,.alternate]), Data([27,3]))
     }

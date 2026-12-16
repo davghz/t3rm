@@ -186,8 +186,12 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
     var onUpload: (() -> Void)?
     var onDownload: ((String, Data) -> Void)?
     var onError: ((String) -> Void)?
+    var onSessionExit: ((String, Bool) -> Void)?
 
-    init(directory: String?) {
+    private let launchCodex: Bool
+
+    init(directory: String?, launchCodex: Bool = false) {
+        self.launchCodex = launchCodex
         self.directory = directory
         super.init(frame: .zero)
         clipsToBounds = true
@@ -298,9 +302,11 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
         model.onEffect = { [weak self] effect in self?.handle(effect) }
         model.onExit = { [weak self] reason in
             guard let self = self else { return }
+            let focused = self.input.isFirstResponder
             self.ended = true
             self.input.resignFirstResponder()
             self.showStatus(reason)
+            self.onSessionExit?(reason, focused)
         }
         for name in [Notification.Name.terminalSettingsChanged, UIDevice.batteryStateDidChangeNotification,
                      Notification.Name.NSProcessInfoPowerStateDidChange] {
@@ -385,7 +391,7 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
         if started { model.resize(columns: columns, rows: rowCount) }
         else {
             started = true
-            model.start(directory: directory, columns: columns, rows: rowCount)
+            model.start(directory: directory, columns: columns, rows: rowCount, launchCodex: launchCodex)
         }
         generation += 1
         force = true
@@ -529,7 +535,18 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
         if !active { onActivate?() }
         if !ended { input.becomeFirstResponder() }
     }
+    // A foreground shell can be running a builtin or holding a Readline/ZLE draft.
+    // Preserve an in-progress line when the user dictates the word “codex”.
+    var userEditedLine = false
+    var willEditDictation: (() -> Void)?
+
     private func send(_ key: TerminalKey, _ flags: UIKeyModifierFlags) {
+        willEditDictation?()
+        if case .text(let text) = key, (text == "\r" || text == "\n"), flags.isEmpty {
+            userEditedLine = false
+        } else {
+            userEditedLine = true
+        }
         following = true
         let modifiers = flags.union(shelf.consume())
         if case .text(let value) = key, modifiers.intersection([.alternate, .shift, .command]).isEmpty,
@@ -544,9 +561,17 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
         invalidate()
     }
     func insertCommand(_ text: String) {
+        willEditDictation?()
         model.send { _ in Data((text + "\r").utf8) }
     }
+    func followDictation() {
+        following = true
+        invalidate()
+    }
+
     func pasteText(_ text: String) {
+        willEditDictation?()
+        if !text.isEmpty { userEditedLine = true }
         following = true
         model.send { modes in
             if modes.bracketedPaste {
@@ -679,6 +704,7 @@ final class TerminalPane: UIView, UIScrollViewDelegate, UIGestureRecognizerDeleg
     }
     private func sendMouse(point: CGPoint, button: Int, release: Bool, motion: Bool, modifiers: UIKeyModifierFlags) {
         guard let frame = canvas.frameData else { return }
+        if !motion && !release && frame.modes.mouseReporting { willEditDictation?() }
         let addr = canvas.address(point)
         let x = min(columns, max(1, addr.column + 1))
         let y = min(rowCount, max(1, addr.line - frame.first - frame.history + 1))

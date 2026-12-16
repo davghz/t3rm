@@ -75,14 +75,26 @@ pid_t t3_foreground(int fd) {
     return ioctl(fd, TIOCGPGRP, &group) < 0 ? -1 : group;
 }
 
-int t3_foreground_command_is(int fd, const char *name) {
-    pid_t group = t3_foreground(fd);
+int t3_shell_editor_foreground(t3_pty terminal) {
+    struct termios settings;
+    return t3_foreground(terminal.master) == terminal.child && tcgetsid(terminal.master) == terminal.child &&
+        tcgetattr(terminal.slave, &settings) == 0 && !(settings.c_lflag & ICANON);
+}
+
+pid_t t3_foreground_job(int master, char *name, size_t capacity) {
+    pid_t group = t3_foreground(master);
     if (group <= 1) return 0;
     int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, group };
     struct kinfo_proc process = {0};
     size_t length = sizeof(process);
-    return sysctl(mib, 4, &process, &length, NULL, 0) == 0 && length == sizeof(process)
-        && strcmp(process.kp_proc.p_comm, name) == 0;
+    if (sysctl(mib, 4, &process, &length, NULL, 0) != 0 || length != sizeof(process) ||
+        strlcpy(name, process.kp_proc.p_comm, capacity) >= capacity) return 0;
+    return group;
+}
+
+int t3_foreground_command_is(int fd, const char *name) {
+    char command[MAXCOMLEN + 1];
+    return t3_foreground_job(fd, command, sizeof(command)) > 0 && strcmp(command, name) == 0;
 }
 
 /* The PTY driver signals its current foreground pgrp under its tty lock. A
@@ -124,7 +136,7 @@ static int reserve_source(int *source) {
 }
 
 static int spawn_launcher(pid_t *pid, const char *launcher, const char *shell,
-                          const char *directory, const char *locale, const char *home, int slave, int report) {
+                          const char *directory, const char *locale, const char *home, int codex, int slave, int report) {
     posix_spawn_file_actions_t files;
     int error = posix_spawn_file_actions_init(&files);
     if (error) return error;
@@ -147,7 +159,7 @@ static int spawn_launcher(pid_t *pid, const char *launcher, const char *shell,
     if (!error) error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT |
                                                   POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK);
     if (!error) {
-        char *args[] = {"t3rm-pty-helper", (char *)shell, (char *)directory, (char *)locale, (char *)home, NULL};
+        char *args[] = {"t3rm-pty-helper", (char *)shell, (char *)directory, (char *)locale, (char *)home, codex ? "codex" : NULL, NULL};
         error = posix_spawn(pid, launcher, &files, &attributes, args, environ);
     }
     posix_spawnattr_destroy(&attributes);
@@ -178,7 +190,7 @@ static int check_launcher(int fd, t3_failure *failure) {
     return -1;
 }
 
-int t3_start(const char *launcher, const char *shell, const char *directory, const char *locale, const char *home,
+static int start_session(int codex, const char *launcher, const char *shell, const char *directory, const char *locale, const char *home,
              uint16_t columns, uint16_t rows, t3_pty *result, t3_failure *failure) {
     t3_pty pty = {-1, -1, -1, -1};
     int report[2] = {-1, -1};
@@ -207,7 +219,7 @@ int t3_start(const char *launcher, const char *shell, const char *directory, con
     failure->stage = T3_SPAWN;
     if (pipe(report) < 0 || fcntl(report[0], F_SETFD, FD_CLOEXEC) < 0 ||
         reserve_source(&report[1]) < 0) goto fail_errno;
-    error = spawn_launcher(&pty.child, launcher, shell, directory, locale, home, pty.slave, report[1]);
+    error = spawn_launcher(&pty.child, launcher, shell, directory, locale, home, codex, pty.slave, report[1]);
     if (error) {
         pty.child = -1;
         failure->number = error;
@@ -239,4 +251,14 @@ fail:
     close_fd(pty.slave);
     close_fd(pty.master);
     return -1;
+}
+
+int t3_start(const char *launcher, const char *shell, const char *directory, const char *locale, const char *home,
+             uint16_t columns, uint16_t rows, t3_pty *result, t3_failure *failure) {
+    return start_session(0, launcher, shell, directory, locale, home, columns, rows, result, failure);
+}
+
+int t3_start_codex(const char *launcher, const char *shell, const char *directory, const char *locale, const char *home,
+                   uint16_t columns, uint16_t rows, t3_pty *result, t3_failure *failure) {
+    return start_session(1, launcher, shell, directory, locale, home, columns, rows, result, failure);
 }

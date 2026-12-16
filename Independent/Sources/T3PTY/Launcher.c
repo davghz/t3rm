@@ -71,7 +71,8 @@ static void configure_locale(const char *requested) {
 }
 
 int t3_run_launcher(int argc, char **argv) {
-    if (argc != 5 || fcntl(T3_LAUNCH_STATUS_FD, F_SETFD, FD_CLOEXEC) < 0) return 126;
+    int codex = argc == 6 && strcmp(argv[5], "codex") == 0;
+    if ((argc != 5 && !codex) || fcntl(T3_LAUNCH_STATUS_FD, F_SETFD, FD_CLOEXEC) < 0) return 126;
     if (setsid() < 0 || ioctl(STDIN_FILENO, TIOCSCTTY, 0) < 0 ||
         tcsetpgrp(STDIN_FILENO, getpgrp()) < 0) fail(T3_TERMINAL);
 
@@ -105,6 +106,10 @@ int t3_run_launcher(int argc, char **argv) {
     const char *name = strrchr(shell, '/');
     if (name && strcmp(name + 1, "zsh") == 0 && !getenv("PROMPT_EOL_MARK"))
         environment("PROMPT_EOL_MARK", "");
+    if (codex) {
+        execlp("codex", "codex", (char *)NULL);
+        fail(T3_EXEC);
+    }
     execl(shell, name ? name + 1 : shell, "-l", "-i", (char *)NULL);
     fail(T3_EXEC);
     return 126;

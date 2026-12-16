@@ -19,6 +19,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         if let identifier = Bundle.main.bundleIdentifier {
             setenv("T3RM_BUNDLE_ID", identifier, 1)
         }
+        CodexVoiceLink.configureShells()
         Preferences.register()
         UIDevice.current.isBatteryMonitoringEnabled = true
         return true
@@ -63,16 +64,34 @@ final class TerminalSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         if let url = URLContexts.first?.url { showURL(url) }
     }
+    private var pendingVoiceURL: URL?
+
     private func showURL(_ url: URL) {
+        if CodexVoiceLink.registered && url.scheme == CodexVoiceLink.scheme {
+            guard CodexVoiceLink.accepts(url) else { return }
+            if window?.windowScene?.activationState == .foregroundActive, let workspace = workspace {
+                CodexVoiceLink.present(url, from: workspace)
+            } else {
+                pendingVoiceURL = url
+            }
+            return
+        }
         if let command = ShellLinks.command(for: url) {
             DispatchQueue.main.async { [weak self] in self?.workspace?.confirmSSH(command) }
         }
     }
     func sceneWillResignActive(_ scene: UIScene) { workspace?.prepareForDeactivation() }
-    func sceneDidBecomeActive(_ scene: UIScene) { workspace?.restoreKeyboard() }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        workspace?.restoreKeyboard()
+        if let url = pendingVoiceURL, let workspace = workspace {
+            pendingVoiceURL = nil
+            CodexVoiceLink.present(url, from: workspace)
+        }
+    }
     func sceneDidEnterBackground(_ scene: UIScene) { workspace?.setForeground(false) }
     func sceneWillEnterForeground(_ scene: UIScene) { workspace?.setForeground(true) }
     func sceneDidDisconnect(_ scene: UIScene) {
+        pendingVoiceURL = nil
         (UIApplication.shared.delegate as? AppDelegate)?.disconnect(scene)
         workspace?.setForeground(false)
         window?.rootViewController = nil
@@ -123,8 +142,9 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
             headerBackground.topAnchor.constraint(equalTo: view.topAnchor),
             headerBackground.bottomAnchor.constraint(equalTo: toolbar.bottomAnchor)
         ])
-        toolbar.connect(to: self, add: #selector(newTab), splitPane: #selector(splitPane),
+        toolbar.connect(to: self, add: #selector(newTab), toggleDictation: #selector(toggleDictation), splitPane: #selector(splitPane),
                         find: #selector(search), preferences: #selector(settings))
+        dictation.speech.onListeningChanged = { [weak self] in self?.refreshDictation() }
         toolbar.selectTab = { [weak self] index in self?.selectTab(index) }
         toolbar.makeMenu = { [weak self] compact in self?.actionMenu(compact: compact) ?? UIMenu(children: []) }
         NotificationCenter.default.addObserver(self, selector: #selector(applyAppearance),
@@ -186,10 +206,16 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
             }, at: 0)
         }
         var sections: [UIMenuElement] = []
+        let dictationAction = UIAction(title: dictation.speech.isListening ? "Stop Dictation" : "Voice Dictation",
+                                       image: UIImage(systemName: dictation.speech.isListening ? "mic.fill" : "mic")) { [weak self] _ in
+            self?.toggleDictation()
+        }
         if compact {
             let split = UIAction(title: "Split Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in self?.splitPane() }
             let settings = UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in self?.settings() }
-            sections.append(UIMenu(options: .displayInline, children: [split, settings]))
+            sections.append(UIMenu(options: .displayInline, children: [dictationAction, split, settings]))
+        } else {
+            sections.append(UIMenu(options: .displayInline, children: [dictationAction]))
         }
         sections.append(UIMenu(options: .displayInline, children: actions))
         sections.append(UIMenu(options: .displayInline, children: close))
@@ -197,16 +223,19 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
     }
 
     @objc private func newTab() {
-        let cwd = tabs.isEmpty ? nil : current.active?.directory
+        openTab(directory: tabs.isEmpty ? nil : current.active?.directory)
+    }
+
+    private func openTab(directory: String?) {
         let tab = TerminalTab()
-        tab.panes.append(makePane(directory: cwd, tab: tab))
+        tab.panes.append(makePane(directory: directory, tab: tab))
         tab.weights = [1]
         tabs.append(tab)
         selectTab(tabs.count - 1)
     }
 
-    private func makePane(directory: String?, tab: TerminalTab) -> TerminalPane {
-        let pane = TerminalPane(directory: directory)
+    private func makePane(directory: String?, tab: TerminalTab, launchCodex: Bool = false) -> TerminalPane {
+        let pane = TerminalPane(directory: directory, launchCodex: launchCodex)
         pane.onActivate = { [weak self, weak pane, weak tab] in
             guard let self = self, let pane = pane, let tab = tab, self.current === tab,
                   let index = tab.panes.firstIndex(where: { $0 === pane }) else { return }
@@ -253,7 +282,52 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
         markActive()
         view.setNeedsLayout()
     }
+    var dictation = PaneDictation(speech: TerminalDictation())
+
+    private func refreshDictation() {
+        guard let window = viewIfLoaded?.window else { return }
+        let orientation = window.windowScene?.interfaceOrientation ?? .unknown
+        let landscape = orientation == .unknown ? view.bounds.width > view.bounds.height : orientation.isLandscape
+        toolbar.showDictation(listening: dictation.speech.isListening, landscape: landscape)
+    }
+
+    @objc func toggleDictation() {
+        guard foreground, !tabs.isEmpty, let pane = current.active, presentedViewController == nil else { return }
+        dictation.toggle(in: pane, from: self) { [weak self] shell in
+            guard let self, self.foreground, !self.tabs.isEmpty, self.current.active === shell else { return }
+            self.openCodex(in: shell)
+        }
+    }
+
+    private func openCodex(in shell: TerminalPane) {
+        let tab = current
+        guard let index = tab.panes.firstIndex(where: { $0 === shell }) else { return }
+        let wasTyping = shell.input.isFirstResponder
+        let child = makePane(directory: shell.directory, tab: tab, launchCodex: true)
+        // This child has its own PTY. Keep the user's shell, line editor and
+        // scrollback alive without submitting anything into its input stream.
+        child.onTitle = nil
+        child.onSessionExit = { [weak self, weak tab, weak child, shell] reason, focused in
+            guard let self, let tab, let child, let slot = tab.panes.firstIndex(where: { $0 === child }) else { return }
+            tab.panes[slot] = shell
+            HistoryBudget.shared.remove(child)
+            if !self.tabs.isEmpty, self.current === tab {
+                self.displayPanes()
+                if focused && self.foreground && tab.active === shell { shell.focus() }
+                if reason.hasPrefix("Unable to start") { self.alert("Cannot Open Codex", reason) }
+            }
+        }
+        shell.active = false
+        shell.inForeground = false
+        tab.panes[index] = child
+        displayPanes()
+        if wasTyping { child.focus() }
+    }
+
     private func markActive() {
+        dictation.selectionChanged(to: current.active)
+        refreshDictation()
+
         for (index,pane) in current.panes.enumerated() {
             pane.active = index == current.activeIndex
             pane.layer.borderWidth = current.panes.count > 1 && pane.active ? 1 : 0
@@ -296,6 +370,7 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        refreshDictation()
         updateWorkspaceBottom()
         let axis: NSLayoutConstraint.Axis = view.bounds.width >= view.bounds.height ? .horizontal : .vertical
         if panes.axis != axis { panes.axis = axis }
@@ -305,6 +380,7 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
         HistoryBudget.shared.underPressure()
     }
     func closeSessions() {
+        dictation.cancel()
         for tab in tabs { for pane in tab.panes { pane.model.close(); HistoryBudget.shared.remove(pane) } }
     }
 
@@ -407,6 +483,7 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
     }
 
     func setForeground(_ value: Bool) {
+        if !value { dictation.cancel() }
         // Reloading an already-focused input can retain the accessory and a
         // detached system keyboard. End the session before another app takes it.
         if !value, let input = typingPane?.input {
@@ -433,6 +510,7 @@ final class WorkspaceController: UIViewController, UIDocumentPickerDelegate {
     }
 
     private func presentPanel(_ controller: UIViewController) {
+        dictation.cancel()
         let navigation = UINavigationController(rootViewController: controller)
         stylePanel(navigation)
         present(navigation, animated: true)

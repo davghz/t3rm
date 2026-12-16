@@ -3,6 +3,32 @@ import XCTest
 
 final class WorkspaceTests: XCTestCase {
     #if targetEnvironment(simulator)
+    func testDictationEntryInPortraitAndLandscape() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launch()
+        let terminal = app.descendants(matching: .any)["t3rm.terminal"].firstMatch
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10))
+        let microphone = app.buttons["t3rm.dictate"]
+        XCTAssertFalse(microphone.exists)
+        app.buttons["t3rm.actions"].tap()
+        let action = app.buttons["Voice Dictation"]
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        let split = app.buttons["Split Pane"]
+        if split.exists { XCTAssertLessThan(action.frame.midY, split.frame.midY) }
+        // Dismiss the menu without requesting an OS speech permission in this test.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.9)).tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(microphone.waitForExistence(timeout: 6))
+        XCTAssertEqual(microphone.label, "Dictate")
+        XCTAssertTrue(microphone.isHittable)
+        XCUIDevice.shared.orientation = .portrait
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: microphone)
+        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 6), .completed)
+    }
+
     private func launchShellWorkspace() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()

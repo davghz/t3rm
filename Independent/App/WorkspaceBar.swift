@@ -8,6 +8,9 @@ final class WorkspaceBar: UIView {
     private let row = UIStackView()
     private let rule = UIView()
     private let newTab = UIButton(type: .system)
+    private let dictate = UIButton(type: .system)
+    private var landscapeDictation = false
+    private var listening: Bool?
     private let split = UIButton(type: .system)
     private let search = UIButton(type: .system)
     private let settings = UIButton(type: .system)
@@ -43,7 +46,7 @@ final class WorkspaceBar: UIView {
         actions.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         for (button, symbol, name, id) in [
-            (newTab, "plus", "New tab", "newTab"), (split, "rectangle.split.2x1", "Split pane", "split"),
+            (newTab, "plus", "New tab", "newTab"), (dictate, "mic", "Dictate", "dictate"), (split, "rectangle.split.2x1", "Split pane", "split"),
             (search, "magnifyingglass", "Search terminal", "search"), (settings, "gearshape", "Settings", "settings"),
             (more, "ellipsis", "Terminal actions", "actions")
         ] {
@@ -59,6 +62,7 @@ final class WorkspaceBar: UIView {
             width.isActive = true
             button.heightAnchor.constraint(equalToConstant: 44).isActive = true
         }
+        dictate.isHidden = true
         more.showsMenuAsPrimaryAction = true
         rule.isUserInteractionEnabled = false
         addSubview(rule)
@@ -76,8 +80,22 @@ final class WorkspaceBar: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func connect(to target: AnyObject, add: Selector, splitPane: Selector, find: Selector, preferences: Selector) {
-        for (button, action) in [(newTab, add), (split, splitPane), (search, find), (settings, preferences)] {
+    func showDictation(listening: Bool, landscape: Bool) {
+        guard self.listening != listening || landscapeDictation != landscape else { return }
+        self.listening = listening
+        landscapeDictation = landscape
+        let icon = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+        let image = UIImage(systemName: listening ? "mic.fill" : "mic", withConfiguration: icon)
+        dictate.isHidden = !landscape
+        dictate.setImage(image, for: .normal)
+        more.menu = makeMenu?(split.isHidden)
+        dictate.accessibilityLabel = listening ? "Stop Dictation" : "Dictate"
+        dictate.accessibilityTraits = listening ? [.button, .selected] : .button
+        setNeedsLayout()
+    }
+
+    func connect(to target: AnyObject, add: Selector, toggleDictation: Selector, splitPane: Selector, find: Selector, preferences: Selector) {
+        for (button, action) in [(newTab, add), (dictate, toggleDictation), (split, splitPane), (search, find), (settings, preferences)] {
             button.addTarget(target, action: action, for: .touchUpInside)
         }
     }
@@ -86,7 +104,7 @@ final class WorkspaceBar: UIView {
         chrome = appearance
         backgroundColor = chrome.surface
         rule.backgroundColor = chrome.stroke
-        for button in [split, search, settings, more] { button.tintColor = chrome.secondary }
+        for button in [dictate, split, search, settings, more] { button.tintColor = chrome.secondary }
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
         config.baseForegroundColor = chrome.accent

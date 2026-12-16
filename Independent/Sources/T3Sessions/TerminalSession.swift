@@ -21,7 +21,7 @@ public final class TerminalSession {
 
     deinit { close() }
 
-    public func start(directory: String?, columns: Int, rows: Int,
+    public func start(directory: String?, columns: Int, rows: Int, launchCodex: Bool = false,
                       onData: @escaping (Data) -> Void, onExit: @escaping (Int32) -> Void) throws {
         guard let executable = Bundle.main.executableURL else {
             throw POSIXError(.ENOENT)
@@ -33,11 +33,11 @@ public final class TerminalSession {
         #endif
         let login = Self.defaultLogin
         try start(launcher: launcher, shell: login.shell, directory: directory, home: login.home,
-                  columns: columns, rows: rows, onData: onData, onExit: onExit)
+                  columns: columns, rows: rows, launchCodex: launchCodex, onData: onData, onExit: onExit)
     }
 
     internal func start(launcher: String, shell: String, directory: String?, home: String? = nil,
-                        columns: Int, rows: Int,
+                        columns: Int, rows: Int, launchCodex: Bool = false,
                         onData: @escaping (Data) -> Void, onExit: @escaping (Int32) -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
@@ -49,7 +49,8 @@ public final class TerminalSession {
         var terminal = t3_pty()
         var failure = t3_failure()
         let size = TerminalSize(columns: columns, rows: rows)
-        guard t3_start(launcher, shell, directory ?? "", Self.loginLocale, home ?? "", size.columns, size.rows, &terminal, &failure) == 0 else {
+        let spawn = launchCodex ? t3_start_codex : t3_start
+        guard spawn(launcher, shell, directory ?? "", Self.loginLocale, home ?? "", size.columns, size.rows, &terminal, &failure) == 0 else {
             let operation = String(cString: t3_operation(failure))
             let reason = String(cString: strerror(failure.number))
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure.number),
@@ -108,6 +109,12 @@ public final class TerminalSession {
         lock.lock()
         defer { lock.unlock() }
         return current
+    }
+
+    public var isShellEditorForeground: Bool { worker?.isShellEditorForeground ?? false }
+
+    public var foregroundJob: (pid: pid_t, command: String)? {
+        worker?.foregroundJob
     }
 
     public func foregroundCommandIs(_ name: String) -> Bool {
@@ -170,6 +177,24 @@ private final class SessionWorker {
             Thread.current.name = "T3RM terminal"
             self.run()
         }
+    }
+
+    var isShellEditorForeground: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished, !closing, sent == input.count, t3_shell_editor_foreground(terminal) != 0 else { return false }
+        let shells = ["bash", "zsh", "sh", "dash", "fish"]
+        return shells.contains { name in name.withCString { t3_foreground_command_is(terminal.master, $0) != 0 } }
+    }
+
+    var foregroundJob: (pid: pid_t, command: String)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished, !closing else { return nil }
+        var name = [CChar](repeating: 0, count: 64)
+        let pid = t3_foreground_job(terminal.master, &name, name.count)
+        guard pid > 0 else { return nil }
+        return (pid, String(cString: name))
     }
 
     func foregroundCommandIs(_ name: String) -> Bool {

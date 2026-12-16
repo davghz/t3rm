@@ -24,7 +24,7 @@ def output(*command):
 
 digest = hashlib.sha256(deb.read_bytes()).hexdigest()
 require(deb.with_name(deb.name + ".sha256").read_text().split() == [digest, deb.name], "Bad package checksum")
-for field, value in {"Package": bundle, "Architecture": "iphoneos-arm64", "Version": "0.2.0~alpha2-5"}.items():
+for field, value in {"Package": bundle, "Architecture": "iphoneos-arm64", "Version": "0.2.0~alpha2-10"}.items():
     require(output("dpkg-deb", "-f", str(deb), field) == value, f"Wrong Debian {field}")
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
@@ -38,9 +38,20 @@ with tempfile.TemporaryDirectory() as scratch:
     info = plistlib.loads((app / "Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == bundle, "Bundle identifier mismatch")
     require(info["MinimumOSVersion"] == "15.1.1", "Deployment target mismatch")
-    require(info["CFBundleVersion"] == "8" and info["CFBundleShortVersionString"] == "0.2.0", "Build version mismatch")
+    require(info["CFBundleVersion"] == "13" and info["CFBundleShortVersionString"] == "0.2.0", "Build version mismatch")
     require(set(info["UIDeviceFamily"]) == {1,2}, "Missing iPhone/iPad support")
-    require(info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == [url_scheme], "URL scheme collision")
+    voice = args.variant == "production"
+    expected_schemes = [url_scheme] + (["t3rm-codex-voice"] if voice else [])
+    schemes = [scheme for entry in info["CFBundleURLTypes"] for scheme in entry["CFBundleURLSchemes"]]
+    require(schemes == expected_schemes, "Unexpected terminal URL schemes")
+    require(info.get("NSMicrophoneUsageDescription"), "Missing microphone usage description")
+    require(info.get("NSSpeechRecognitionUsageDescription"), "Missing speech recognition usage description")
+    executable = (app / "t3rm").read_bytes()
+    for flag in [b"toggleDictation", b"TerminalDictation", b"SFSpeechRecognizer"]:
+        require(flag in executable, "Missing terminal dictation controls")
+    if voice:
+        for flag in [b"CodexVoicePresent", b"T3RM_CODEX_VOICE_SCHEME", expected_schemes[-1].encode()]:
+            require(flag in executable, "Missing Codex Voice handler in the packaged app")
     for name in ["t3rm", "T3ShellLauncher"]:
         path = app / name
         require(output("lipo", "-archs", str(path)) == "arm64", f"Wrong architecture for {name}")

@@ -79,6 +79,7 @@ final class TerminalInput: UITextView, UITextViewDelegate {
     var onFocus: ((Bool) -> Void)?
     var onDictationListeningChanged: ((Bool) -> Void)?
     var dictationCursor: () -> DictationCursor = { .visible(previous: nil) }
+    private var physicalF8Held = false
     // Resigning can unmark (and therefore send) an unfinished candidate.
     var canRestartKeyboard: Bool {
         !hasComposition && markedTextRange == nil && text.isEmpty &&
@@ -316,6 +317,7 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         onFocus?(true)
     }
     func textViewDidEndEditing(_ textView: UITextView) {
+        physicalF8Held = false
         onDictationListeningChanged?(false)
         onFocus?(false)
     }
@@ -326,6 +328,11 @@ final class TerminalInput: UITextView, UITextViewDelegate {
         for press in presses {
             guard let key = press.key, !key.modifierFlags.contains(.command), markedTextRange == nil else {
                 unused.insert(press); continue
+            }
+            if key.keyCode == .keyboardF8 {
+                // Legacy terminals report each encoded F8 as a fresh press, including repeats.
+                guard !physicalF8Held else { continue }
+                physicalF8Held = true
             }
             let terminalKey: TerminalKey?
             switch key.keyCode {
@@ -371,6 +378,23 @@ final class TerminalInput: UITextView, UITextViewDelegate {
             else { unused.insert(press) }
         }
         if !unused.isEmpty { super.pressesBegan(unused, with: event) }
+    }
+
+    private func finishPhysicalF8(in presses: Set<UIPress>) -> Set<UIPress> {
+        guard #available(iOS 13.4, *), physicalF8Held,
+              presses.contains(where: { $0.key?.keyCode == .keyboardF8 }) else { return presses }
+        physicalF8Held = false
+        return presses.filter { $0.key?.keyCode != .keyboardF8 }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unused = finishPhysicalF8(in: presses)
+        if !unused.isEmpty { super.pressesEnded(unused, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let unused = finishPhysicalF8(in: presses)
+        if !unused.isEmpty { super.pressesCancelled(unused, with: event) }
     }
 }
 

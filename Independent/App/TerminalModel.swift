@@ -32,6 +32,8 @@ final class TerminalModel {
     private var pendingTransfer: TerminalEffect?
     private var previousWindow: Range<Int>?
     private var previousHistory = 0
+    private var dictationPreview = ""
+    private var previewTarget: DictationTarget?
     private var synchronizationStart: TimeInterval?
     private var historyBudget = 24 * 1024 * 1024
     private var launched = false
@@ -49,13 +51,13 @@ final class TerminalModel {
 
     deinit { notification.cancel() }
 
-    func start(directory: String?, columns: Int, rows: Int) {
+    func start(directory: String?, columns: Int, rows: Int, launchCodex: Bool = false) {
         queue.async { [self] in
             guard !launched && !closed else { return }
             launched = true
             engine.resize(columns: columns, rows: rows)
             do {
-                try session.start(directory: directory, columns: columns, rows: rows, onData: { [weak self] bytes in
+                try session.start(directory: directory, columns: columns, rows: rows, launchCodex: launchCodex, onData: { [weak self] bytes in
                     self?.receive(bytes)
                 }, onExit: { [weak self] code in
                     self?.queue.async { [weak self] in self?.end("Session ended (\(code))") }
@@ -138,6 +140,46 @@ final class TerminalModel {
         if engine.historyStorageBytes > historyBudget { engine.trimHistory(toBytes: historyBudget) }
     }
 
+    var dictationTarget: DictationTarget? { queue.sync { currentDictationTarget() } }
+
+    private func currentDictationTarget() -> DictationTarget? {
+        guard !closed, !observedEnd else { return nil }
+        return session.foregroundJob.map { DictationTarget(job: $0, bracketed: engine.modes.bracketedPaste) }
+    }
+
+    var canEditCodexAtCaret: Bool { queue.sync { DictationTarget.caret(in: engine) != .uncertain } }
+
+    func showDictationPreview(_ text: String, for target: DictationTarget? = nil) {
+        queue.sync {
+            guard dictationPreview != text else { return }
+            dictationPreview = text
+            previewTarget = target
+            previousWindow = nil
+            notification.add(data: 1)
+        }
+    }
+
+    func replaceDictation(in target: DictationTarget, from old: String, to new: String) -> Bool {
+        queue.sync {
+            guard currentDictationTarget() == target else { return false }
+            let bytes = target.edit(from: old, to: new, bracketed: engine.modes.bracketedPaste,
+                                    applicationCursor: engine.modes.applicationCursor)
+            return bytes.isEmpty || session.tryWrite(bytes)
+        }
+    }
+
+    var atIdleShellPrompt: Bool {
+        guard session.isShellEditorForeground else { return false }
+        return queue.sync {
+            guard !engine.isAlternateScreen, engine.modes.cursorVisible else { return false }
+            let line = engine.line(at: engine.historyCount + engine.cursorRow)
+            let cursor = engine.cursorColumn
+            guard line.dropFirst(cursor).allSatisfy({ $0.text.trimmingCharacters(in: .whitespaces).isEmpty }) else { return false }
+            let prefix = line.prefix(cursor).map(\.text).joined().trimmingCharacters(in: .whitespaces)
+            return prefix.last.map { "$%#❯❱›➜>".contains($0) } ?? false
+        }
+    }
+
     func foregroundCommandIs(_ name: String) -> Bool { session.foregroundCommandIs(name) }
 
     var dictationCursor: DictationCursor {
@@ -207,6 +249,21 @@ final class TerminalModel {
             let screen = first + history
             let start = max(first, min(screen, top ?? screen))
             let window = start..<min(screen + engine.rows, start + capacity)
+            if !dictationPreview.isEmpty, previewTarget != currentDictationTarget() {
+                dictationPreview = ""
+                previewTarget = nil
+                previousWindow = nil
+            }
+            if !dictationPreview.isEmpty, top == nil {
+                let hidesHint = previewTarget?.editor == .codex && DictationTarget.caret(in: engine) == .placeholder
+                let preview = engine.previewInput(dictationPreview, hidingSuffix: hidesHint)
+                let changes = Dictionary(uniqueKeysWithValues: window.map { index in (index, preview.lines[index - screen]) })
+                let frame = TerminalFrame(first: first, history: history, start: start, count: window.count, changes: changes,
+                                          cursorColumn: preview.column, cursorLine: screen + preview.row, modes: engine.modes)
+                previousWindow = nil
+                DispatchQueue.main.async { completion(frame) }
+                return
+            }
             let dirty = engine.takeDirtyRows()
             var changes: [Int: [TerminalCell]] = [:]
             let shifted = previousHistory != screen

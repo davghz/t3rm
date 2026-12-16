@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
+<key>NSMicrophoneUsageDescription</key><string>This terminal uses the microphone for text dictation and Codex Voice sessions.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Dictate text into the focused terminal. Apple speech recognition may process audio when on-device recognition is unavailable.</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
