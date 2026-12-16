@@ -24,7 +24,9 @@ def output(*command):
 
 digest = hashlib.sha256(deb.read_bytes()).hexdigest()
 require(deb.with_name(deb.name + ".sha256").read_text().split() == [digest, deb.name], "Bad package checksum")
-for field, value in {"Package": bundle, "Architecture": "iphoneos-arm64", "Version": "0.2.0~alpha2-10"}.items():
+version_file = pathlib.Path(__file__).resolve().parents[1] / "packaging/Version.xcconfig"
+versions = dict(line.split(" = ", 1) for line in version_file.read_text().splitlines() if line.strip())
+for field, value in {"Package": bundle, "Architecture": "iphoneos-arm64", "Version": versions["T3_DEBIAN_VERSION"]}.items():
     require(output("dpkg-deb", "-f", str(deb), field) == value, f"Wrong Debian {field}")
 with tempfile.TemporaryDirectory() as scratch:
     root = pathlib.Path(scratch)
@@ -38,7 +40,8 @@ with tempfile.TemporaryDirectory() as scratch:
     info = plistlib.loads((app / "Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == bundle, "Bundle identifier mismatch")
     require(info["MinimumOSVersion"] == "15.1.1", "Deployment target mismatch")
-    require(info["CFBundleVersion"] == "13" and info["CFBundleShortVersionString"] == "0.2.0", "Build version mismatch")
+    require(info["CFBundleVersion"] == versions["CURRENT_PROJECT_VERSION"] and
+            info["CFBundleShortVersionString"] == versions["MARKETING_VERSION"], "Build version mismatch")
     require(set(info["UIDeviceFamily"]) == {1,2}, "Missing iPhone/iPad support")
     voice = args.variant == "production"
     expected_schemes = [url_scheme] + (["t3rm-codex-voice"] if voice else [])

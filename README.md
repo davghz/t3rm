@@ -20,6 +20,12 @@ Tap the terminal to type. Use **+** for a shell tab and the magnifying glass to 
 
 [Build instructions and simulator tests](Independent/README.md) · [Physical-device checks](Independent/DeviceQA) · [Report an issue](https://github.com/davghz/t3rm/issues)
 
+## Voice input
+
+For dictation, open **… → Voice Dictation** in portrait or tap the microphone in the landscape toolbar. Allow Microphone and Speech Recognition when prompted. The text follows your speech in the selected pane. Review the draft before pressing Return. Saying just “Codex” at an empty shell prompt opens Codex in that pane.
+
+For a live conversation, start a compatible iOS Codex CLI in the rootless app. Press **F8**, choose **Start voice**, then press **F8** again to stop. The terminal routes the request back to the app that started Codex.
+
 ## Credits
 
 Earlier versions of t3rm were based on NewTerm by HASHBANG Productions. The Git history preserves that work. The independent build and its included components are described in the [provenance record](Independent/PROVENANCE.md) and [rights notice](LICENSE.md).
